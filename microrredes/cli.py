@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,8 @@ from .analises.fundamentais import AnaliseFundamental, PerfilConsumo
 from .analises.transitorio_bess_fv import ConfiguracaoTransitorio, TransitorioBessFV
 from .analises.graficos_interativos import gerar_html_interativo
 from .analises.regime_permanente import ConfiguracaoRegimePermanente, RegimePermanente
+from .analises.economia_regime import analisar_economia_rede
+from .analises.transitorio_ilhamento_fv import TransitorioIlhamentoFV
 from .analises.transitorio_gerador_diesel import ConfiguracaoTransitorioDiesel, TransitorioGeradorDiesel
 from .analises.transitorio_eletrolisador_pem import (
     ConfiguracaoTransitorioEletrolisadorPEM,
@@ -83,6 +86,15 @@ def _parser() -> argparse.ArgumentParser:
         help="Limite acumulado de horas de operação do gerador no horizonte.",
     )
     regime.add_argument("--saida", default=None, help="Arquivo JSON de saida.")
+    regime.add_argument("--economia-rede", action="store_true", help="Compara tarifa Azul/Verde com a mesma carga sem FV/BESS.")
+    regime.add_argument("--referencia-tarifaria", default=None, help="Data AAAA-MM-DD para selecionar a tarifa ANEEL válida no período.")
+    regime.add_argument("--distribuidora", default="EQUATORIAL GO")
+    regime.add_argument("--grupo", default="A4")
+    regime.add_argument("--icms", type=float, default=0.0)
+    regime.add_argument("--horario-ponta", default="18:00-21:00")
+    regime.add_argument("--usar-fallback", action="store_true")
+    regime.add_argument("--cache-tarifas", default=None)
+    regime.add_argument("--timeout-tarifas", type=float, default=30.0)
     diesel = subparsers.add_parser("transitorio-gerador-diesel", help="Testa o gerador diesel isolado em modo offgrid.")
     diesel.add_argument("--entrada", required=True, help="JSON proprio do teste do gerador diesel.")
     diesel.add_argument("--saida", default=None, help="Arquivo JSON de saida.")
@@ -120,6 +132,9 @@ def _parser() -> argparse.ArgumentParser:
     transitorio.add_argument("--saida", default=None, help="Arquivo JSON de saída.")
     transitorio.add_argument("--graficos-dir", default=None, help="Pasta de saída dos gráficos PNG.")
     transitorio.add_argument("--html-interativo", default=None, help="Arquivo HTML offline com valores no cursor e zoom.")
+    ilhamento = subparsers.add_parser("transitorio-ilhamento-fv", help="Simula ilhamento FV grid-following ou grid-forming.")
+    ilhamento.add_argument("--entrada", required=True, help="JSON com FV, carga, modo do inversor e eventos.")
+    ilhamento.add_argument("--saida", default=None, help="Arquivo JSON de saída.")
 
     fundamentais = subparsers.add_parser("fundamentais", help="Calcula custos tarifários com TE/TUSD e ICMS.")
     fundamentais.add_argument("--distribuidora", default="EQUATORIAL GO")
@@ -201,6 +216,24 @@ def main(argv: list[str] | None = None) -> int:
                     ),
                 )
             ).executar()
+            if args.economia_rede:
+                if not resultado["rede"]["conectado_rede"]:
+                    raise ValueError("--economia-rede só pode ser usado em cenário conectado à rede.")
+                referencia_tarifaria = (
+                    date.fromisoformat(args.referencia_tarifaria)
+                    if args.referencia_tarifaria
+                    else None
+                )
+                snapshot = ClienteTarifasANEEL(
+                    distribuidora=args.distribuidora,
+                    grupo=args.grupo,
+                    timeout=args.timeout_tarifas,
+                    permitir_fallback=args.usar_fallback,
+                    cache_path=args.cache_tarifas,
+                ).carregar(referencia=referencia_tarifaria)
+                resultado["analise_economica_rede"] = analisar_economia_rede(
+                    resultado, snapshot, icms=args.icms, horario_ponta=args.horario_ponta
+                )
             if args.saida:
                 caminho = Path(args.saida)
                 caminho.parent.mkdir(parents=True, exist_ok=True)
@@ -285,6 +318,11 @@ def main(argv: list[str] | None = None) -> int:
             ).executar()
             if args.html_interativo:
                 resultado["grafico_interativo"] = gerar_html_interativo(resultado, args.html_interativo)
+            _imprimir(resultado)
+            return 0
+
+        if args.comando == "transitorio-ilhamento-fv":
+            resultado = TransitorioIlhamentoFV(args.entrada, args.saida).executar()
             _imprimir(resultado)
             return 0
 

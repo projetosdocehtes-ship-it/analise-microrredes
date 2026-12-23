@@ -194,6 +194,10 @@ class _ParametrosOperacao:
     permite_descarga: bool
     janela_carga: tuple[int, int]
     janela_descarga: tuple[int, int]
+    permite_carga_rede: bool
+    janela_carga_rede: tuple[int, int]
+    janela_carga_rede_preferencial: tuple[int, int]
+    janela_ponta: tuple[int, int]
     diesel_kw: float
     diesel_quantidade: int
     diesel_custo_oleo_diesel_por_litro: float
@@ -456,8 +460,8 @@ class RegimePermanente:
             bess_kwh = bess_carga = bess_descarga = 0.0
             soc_inicial = soc_minimo = soc_maximo = 0.0
             eficiencia_carga = eficiencia_descarga = 1.0
-            permite_carga = permite_descarga = False
-            janela_carga = janela_descarga = (0, 0)
+            permite_carga = permite_descarga = permite_carga_rede = False
+            janela_carga = janela_descarga = janela_carga_rede = janela_carga_rede_preferencial = janela_ponta = (0, 0)
         else:
             quantidade = _quantidade(bateria.get("quantidade", 1))
             bess_kwh = _numero(bateria.get("capacidade_kwh"), 0.0) * quantidade
@@ -474,6 +478,10 @@ class RegimePermanente:
             permite_descarga = bool(periodo_descarga.get("permitir_descarga", True))
             janela_carga = _janela(periodo_carga.get("horario_carga_permitido", "00:00-24:00"))
             janela_descarga = _janela(periodo_descarga.get("horario_descarga_permitido", "18:00-21:00"))
+            permite_carga_rede = bool(periodo_carga.get("permitir_carga_rede", False))
+            janela_carga_rede = _janela(periodo_carga.get("horario_carga_rede_permitido", "00:00-24:00"))
+            janela_carga_rede_preferencial = _janela(periodo_carga.get("horario_preferencial_carga_rede", "08:00-17:00"))
+            janela_ponta = _janela(periodo_carga.get("horario_ponta", "18:00-21:00"))
             if not 0 <= soc_minimo <= soc_inicial <= soc_maximo <= 100:
                 raise ValueError("soc_min, soc_inicial e soc_max devem estar entre 0 e 100")
             if not 0 < eficiencia_carga <= 1 or not 0 < eficiencia_descarga <= 1:
@@ -571,6 +579,10 @@ class RegimePermanente:
             permite_descarga=permite_descarga,
             janela_carga=janela_carga,
             janela_descarga=janela_descarga,
+            permite_carga_rede=permite_carga_rede,
+            janela_carga_rede=janela_carga_rede,
+            janela_carga_rede_preferencial=janela_carga_rede_preferencial,
+            janela_ponta=janela_ponta,
             diesel_kw=potencia_diesel,
             diesel_quantidade=diesel_quantidade,
             diesel_custo_oleo_diesel_por_litro=custo_oleo,
@@ -701,11 +713,26 @@ class RegimePermanente:
             limite_soc = max((soc_max - soc_kwh) / parametros.eficiencia_carga, 0.0)
             potencia = min(parametros.bess_kw_carga, excedente, limite_soc)
             return -potencia, min(soc_kwh + potencia * parametros.eficiencia_carga, soc_max)
-        if demanda_kw > pv_kw and parametros.permite_descarga and _janela_ativa(hora, parametros.janela_descarga):
+        em_janela_descarga = _janela_ativa(hora, parametros.janela_descarga)
+        if demanda_kw > pv_kw and parametros.permite_descarga and em_janela_descarga:
             deficit = demanda_kw - pv_kw
             limite_soc = max((soc_kwh - soc_min) * parametros.eficiencia_descarga, 0.0)
             potencia = min(parametros.bess_kw_descarga, deficit, limite_soc)
             return potencia, max(soc_kwh - potencia / parametros.eficiencia_descarga, soc_min)
+        pode_carregar_da_rede = (
+            parametros.permite_carga_rede
+            and _janela_ativa(hora, parametros.janela_carga_rede)
+            and not _janela_ativa(hora, parametros.janela_ponta)
+            and not em_janela_descarga
+            and (
+                _janela_ativa(hora, parametros.janela_carga_rede_preferencial)
+                or soc_kwh <= soc_min + 1e-9
+            )
+        )
+        if pode_carregar_da_rede:
+            limite_soc = max((soc_max - soc_kwh) / parametros.eficiencia_carga, 0.0)
+            potencia = min(parametros.bess_kw_carga, limite_soc)
+            return -potencia, min(soc_kwh + potencia * parametros.eficiencia_carga, soc_max)
         return 0.0, soc_kwh
 
     @staticmethod

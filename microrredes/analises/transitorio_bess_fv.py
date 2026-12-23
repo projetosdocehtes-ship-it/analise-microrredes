@@ -52,9 +52,11 @@ class TransitorioBessFV:
         if self._possui_diesel(documento):
             return self._executar_integrado_diesel(entrada, documento)
         sim = (documento.get("Config_Simulacao") or [{}])[0]
+        estudos = documento.get("estudos") or {}
+        estudo_transitorio = estudos.get("transitorio") or {}
 
-        passo = float(sim.get("Passo_sim", 2e-5))
-        duracao = float(sim.get("Tempo_sim", 1.0))
+        passo = float(estudo_transitorio.get("Passo_sim", sim.get("Passo_sim", 2e-5)))
+        duracao = float(estudo_transitorio.get("Tempo_sim", sim.get("Tempo_sim", 1.0)))
         if passo <= 0 or duracao <= 0:
             raise ValueError("Passo_sim e Tempo_sim devem ser positivos.")
 
@@ -78,8 +80,14 @@ class TransitorioBessFV:
         tempo = np.arange(numero_passos, dtype=float) * passo
         falha_ativa = (tempo >= inicio_falha) & (tempo < fim_falha)
 
-        carga_kw = float(cfg.consumo_diario_kwh) / 24.0
-        pv_nominal_kw = float(cfg.pv_kwp)
+        consumo_diario_kwh = float(estudo_transitorio.get("consumo_diario_kwh", cfg.consumo_diario_kwh))
+        carga_kw = float(estudo_transitorio.get("carga_kw", consumo_diario_kwh / 24.0))
+        pv_nominal_kw = float(estudo_transitorio.get("pv_kwp", cfg.pv_kwp))
+        bess_kwh = max(float(estudo_transitorio.get("bess_kwh", cfg.bess_kwh)), 0.0)
+        bess_kw = max(float(estudo_transitorio.get("bess_kw", cfg.bess_kw)), 0.0)
+        soc_inicial = float(estudo_transitorio.get("soc_inicial", 0.80))
+        if not 0.0 <= soc_inicial <= 1.0:
+            raise ValueError("soc_inicial do transitório deve estar entre zero e um.")
         perda_fracao = strings_perdidas / strings_totais
         pv_alvo_kw = np.full(numero_passos, pv_nominal_kw, dtype=float)
         pv_alvo_kw[falha_ativa] *= 1.0 - perda_fracao
@@ -89,16 +97,20 @@ class TransitorioBessFV:
         carga_alvo_kw = np.full(numero_passos, carga_kw, dtype=float)
         carga_kw_t = self._primeira_ordem(carga_alvo_kw, tempo, tau_s=0.08)
 
-        p_bess_cmd_kw = np.clip(carga_kw_t - pv_kw, -cfg.bess_kw, cfg.bess_kw)
-        p_bess_kw = self._primeira_ordem(p_bess_cmd_kw, tempo, tau_s=0.015)
-        soc = np.empty(numero_passos, dtype=float)
-        soc[0] = 0.80
-        for i in range(1, numero_passos):
-            soc[i] = np.clip(
-                soc[i - 1] - p_bess_kw[i] * passo / (3600.0 * cfg.bess_kwh),
-                0.10,
-                0.90,
-            )
+        if bess_kwh > 0.0 and bess_kw > 0.0:
+            p_bess_cmd_kw = np.clip(carga_kw_t - pv_kw, -bess_kw, bess_kw)
+            p_bess_kw = self._primeira_ordem(p_bess_cmd_kw, tempo, tau_s=0.015)
+            soc = np.empty(numero_passos, dtype=float)
+            soc[0] = soc_inicial
+            for i in range(1, numero_passos):
+                soc[i] = np.clip(
+                    soc[i - 1] - p_bess_kw[i] * passo / (3600.0 * bess_kwh),
+                    0.10,
+                    0.90,
+                )
+        else:
+            p_bess_kw = np.zeros(numero_passos, dtype=float)
+            soc = np.zeros(numero_passos, dtype=float)
 
         p_grid_alvo_kw = carga_kw_t - pv_kw - p_bess_kw if on_grid else np.zeros(numero_passos)
         p_grid_kw = self._primeira_ordem(p_grid_alvo_kw, tempo, tau_s=0.02)
@@ -118,11 +130,11 @@ class TransitorioBessFV:
                 "passo_s": passo,
                 "duracao_s": duracao,
                 "numero_passos": numero_passos,
-                "consumo_diario_kwh": cfg.consumo_diario_kwh,
+                "consumo_diario_kwh": consumo_diario_kwh,
                 "carga_media_kw": carga_kw,
                 "pv_kwp": pv_nominal_kw,
-                "bess_kwh": cfg.bess_kwh,
-                "bess_kw": cfg.bess_kw,
+                "bess_kwh": bess_kwh,
+                "bess_kw": bess_kw,
                 "conectado_rede_entrada": on_grid_original,
                 "conectado_rede_simulacao": on_grid,
             },
@@ -455,7 +467,9 @@ class TransitorioBessFV:
 
     @staticmethod
     def _integrar(valores: np.ndarray, tempo: np.ndarray) -> float:
-        trapezoid = getattr(np, "trapezoid", np.trapz)
+        trapezoid = getattr(np, "trapezoid", None)
+        if trapezoid is None:
+            trapezoid = np.trapz
         return float(trapezoid(valores, tempo))
 
     def _carregar_falha(self, documento: dict[str, Any], entrada: Path) -> tuple[dict[str, Any], list[str]]:
@@ -471,7 +485,7 @@ class TransitorioBessFV:
             if caminho.exists():
                 conteudo = json.loads(caminho.read_text(encoding="utf-8"))
                 candidatos.extend(item for item in conteudo if isinstance(item, dict))
-        else:
+        elif "Falhas_sim" not in documento:
             candidatos.extend(self._falhas_do_projeto())
 
         for falha in candidatos:
@@ -489,7 +503,16 @@ class TransitorioBessFV:
                     "strings_perdidas": int((falha.get("strings_perdidas") or [self.configuracao.strings_perdidas])[0]),
                 }, avisos
 
-        avisos.append("Nenhum evento Perda_String_FV ativo foi encontrado; foi aplicado o cenário padrão de 0,5 s a 0,75 s.")
+        if "Falhas_sim" in documento and not documento.get("Falhas_sim") and not caminho_falhas:
+            return {
+                "tipo": "Sem_Contingencia",
+                "inicio_s": 0.0,
+                "duracao_s": 0.0,
+                "strings_totais": self.configuracao.strings_fv,
+                "strings_perdidas": 0,
+            }, avisos
+
+        avisos.append("Nenhum evento Perda_String_FV ativo; usando o padrão de 0,5 s a 0,75 s.")
         return {
             "tipo": "Perda_String_FV",
             "id_pv": "PV_1",

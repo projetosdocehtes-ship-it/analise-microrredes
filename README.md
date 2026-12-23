@@ -207,3 +207,9 @@ inclui CAPEX. O campo `operacao.tempo_operacao_h` (ou a opção
 `--tempo-operacao-gerador-h`) limita as horas acumuladas de despacho no
 horizonte simulado. O JSON de saída registra esses cálculos em
 `analise_economica` e detalha combustível e custo por hora.
+
+Consulte [docs/CENARIOS_FV.md](docs/CENARIOS_FV.md) para topologias FV, comandos e análise econômica.
+
+## Cenários FV de ilhamento
+
+Consulte [docs/CENARIOS_FV.md](docs/CENARIOS_FV.md) para os seis casos, os comandos e os limites do modelo reduzido.

@@ -1,0 +1,126 @@
+{
+  "nome_projeto": "Cen?rio 02 - FV, BESS e carga conectados ? rede",
+  "tipo_analise": "fv_bess_carga_conectados",
+  "conectado_rede": true,
+  "Config_Simulacao": [
+    {
+      "Tipo_Sim": "Transiente",
+      "Passo_sim": 0.01,
+      "Tempo_sim": 6.0
+    }
+  ],
+  "painel_info": [
+    {
+      "pv_id": "PV_1",
+      "Pmp": 610,
+      "quantidade": [
+        20,
+        1
+      ]
+    }
+  ],
+  "inversor_info": [
+    {
+      "inv_id": "Inv_1",
+      "Out_Pmax": 38.5,
+      "Out_VL_nom": 380,
+      "Eficiencia": 0.976,
+      "quantidade": 1
+    }
+  ],
+  "cargas_info": [
+    {
+      "carga_id": "Load_1",
+      "nome_carga": "Carga principal",
+      "curva_carga": "perfil_carga_regime_permanente.csv",
+      "fator_escala_curva": 12.0,
+      "s_instalada": 12000,
+      "fp": 0.95,
+      "quantidade": 1,
+      "potencia_transitoria_kw": 80.0
+    }
+  ],
+  "bateria_info": [
+    {
+      "bateria_id": "BESS_1",
+      "capacidade_kwh": 100.0,
+      "potencia_max_carga_kw": 40.0,
+      "potencia_max_descarga_kw": 40.0,
+      "soc_inicial": 70.0,
+      "soc_min": 10.0,
+      "soc_max": 90.0,
+      "eficiencia_carga": 0.95,
+      "eficiencia_descarga": 0.95,
+      "periodo_de_carga": {
+        "permitir_carga": true,
+        "horario_carga_permitido": "08:00-17:00",
+        "permitir_carga_rede": true,
+        "horario_carga_rede_permitido": "00:00-24:00",
+        "horario_ponta": "18:00-21:00",
+        "horario_preferencial_carga_rede": "08:00-17:00"
+      },
+      "periodo_de_descarga": {
+        "permitir_descarga": true,
+        "horario_descarga_permitido": "18:00-23:00"
+      },
+      "quantidade": 1
+    }
+  ],
+  "barramento_info": [
+    {
+      "bus_id": "Bus_ac_1",
+      "tipo": "AC",
+      "fases": 3,
+      "V_linha_nominal": 380,
+      "V_fase_nominal": 220,
+      "V_min": 0.9,
+      "V_max": 1.1
+    }
+  ],
+  "geradordiesel_info": [],
+  "grafo_conexoes": [
+    {
+      "between": [
+        "PV_1",
+        "Inv_1"
+      ]
+    },
+    {
+      "between": [
+        "Inv_1",
+        "Bus_ac_1"
+      ]
+    },
+    {
+      "between": [
+        "BESS_1",
+        "Inv_1"
+      ]
+    },
+    {
+      "between": [
+        "Bus_ac_1",
+        "Load_1"
+      ]
+    }
+  ],
+  "estudos": {
+    "transitorio": {
+      "Passo_sim": 0.01,
+      "Tempo_sim": 6.0,
+      "consumo_diario_kwh": 1920.0,
+      "pv_kwp": 12.2,
+      "bess_kwh": 100.0,
+      "bess_kw": 40.0,
+      "carga_kw": 80.0,
+      "soc_inicial": 0.7
+    },
+    "regime_permanente": {
+      "periodo": "24h",
+      "tipo_dia": "util",
+      "ano": 2025,
+      "horas": 24
+    }
+  },
+  "Falhas_sim": []
+}

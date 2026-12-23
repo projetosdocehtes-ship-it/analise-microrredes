@@ -197,3 +197,38 @@ def test_tempo_de_operacao_do_gerador_limita_despacho_e_custo(tmp_path):
     assert resultado["resumo"]["horas_com_deficit"] > 0
     assert economia["custo_equipamento"] == 0.0
     assert economia["equipamento_existente"] is True
+
+def test_bess_prioriza_excedente_fv_e_carrega_da_rede_apenas_fora_da_ponta():
+    documento = json.loads((ROOT / "Entradas" / "cenario_02_fv_bess_carga.json").read_text(encoding="utf-8"))
+    parametros = RegimePermanente._parametros(documento)
+    potencia, soc = RegimePermanente._despachar_bateria(
+        parametros, hora=12, pv_kw=100.0, demanda_kw=80.0, soc_kwh=50.0
+    )
+    assert potencia == pytest.approx(-20.0)
+    assert soc == pytest.approx(69.0)
+
+    potencia, soc = RegimePermanente._despachar_bateria(
+        parametros, hora=12, pv_kw=0.0, demanda_kw=80.0, soc_kwh=50.0
+    )
+    assert potencia == pytest.approx(-40.0)
+    assert soc == pytest.approx(88.0)
+
+    potencia, soc = RegimePermanente._despachar_bateria(
+        parametros, hora=0, pv_kw=0.0, demanda_kw=80.0, soc_kwh=50.0
+    )
+    assert potencia == pytest.approx(0.0)
+    assert soc == pytest.approx(50.0)
+
+    potencia, soc = RegimePermanente._despachar_bateria(
+        parametros, hora=23, pv_kw=0.0, demanda_kw=80.0, soc_kwh=10.0
+    )
+    assert potencia == pytest.approx(-40.0)
+    assert soc == pytest.approx(48.0)
+
+    documento["bateria_info"][0]["periodo_de_descarga"]["permitir_descarga"] = False
+    parametros_sem_descarga = RegimePermanente._parametros(documento)
+    potencia, soc = RegimePermanente._despachar_bateria(
+        parametros_sem_descarga, hora=19, pv_kw=0.0, demanda_kw=80.0, soc_kwh=50.0
+    )
+    assert potencia == pytest.approx(0.0)
+    assert soc == pytest.approx(50.0)
